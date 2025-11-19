@@ -1,0 +1,279 @@
+<template>
+  <div class="container">
+    <h1>✈️ Flight Booking System</h1>
+
+    <!-- AVAILABLE FLIGHTS -->
+    <section>
+      <h2>Available Flights</h2>
+      <div v-if="loading">Loading flights...</div>
+      <ul v-else>
+        <li v-for="flight in flights" :key="flight.id">
+          ✈️ {{ flight.airline }} — {{ flight.source }} → {{ flight.destination }}
+          (Seats: {{ flight.seats }}, ₹{{ flight.price }})
+        </li>
+      </ul>
+    </section>
+
+    <hr />
+
+    <!-- BOOKING FORM -->
+    <section>
+      <h2>Book a Flight</h2>
+
+      <form @submit.prevent="bookFlight">
+        <label>Flight ID:</label>
+        <input v-model="form.flight_id" type="number" placeholder="e.g. 1" required />
+
+        <label>Name:</label>
+        <input v-model="form.name" type="text" placeholder="Your Name" required />
+
+        <label>Email:</label>
+        <input v-model="form.email" type="email" placeholder="you@example.com" required />
+
+        <label>Seats:</label>
+        <input v-model="form.seats" type="number" min="1" required />
+
+        <button type="submit" :disabled="booking">Book Now</button>
+      </form>
+
+      <p v-if="message" class="message">{{ message }}</p>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted } from "vue";
+import axios from "axios";
+
+const flights = ref([]);
+const loading = ref(true);
+const booking = ref(false);
+const message = ref("");
+
+// Booking form
+const form = ref({
+  flight_id: "",
+  name: "",
+  email: "",
+  seats: 1,
+});
+
+// Fetch flights from backend
+const fetchFlights = async () => {
+  loading.value = true;
+  try {
+    const res = await axios.get("http://localhost:8080/flights");
+    flights.value = Object.values(res.data);  // Fill list
+  } catch (err) {
+    console.error("Error fetching flights:", err);
+  } finally {
+    loading.value = false;
+  }
+};
+
+// Book flight
+const bookFlight = async () => {
+  booking.value = true;
+  message.value = "";
+
+  try {
+    const res = await axios.post("http://localhost:8080/book", form.value);
+
+    if (res.status === 200) {
+      message.value = "✅ Booking confirmed successfully!";
+    } else {
+      message.value = "❌ Booking failed.";
+    }
+
+    await fetchFlights(); // refresh list
+  } catch (err) {
+    console.error(err);
+    message.value = "❌ Booking failed. Please check seat availability.";
+  }
+
+  booking.value = false;
+};
+
+onMounted(fetchFlights);
+</script>
+
+<style>
+body {
+  font-family: "Segoe UI", sans-serif;
+  background: #f9fafb;
+  color: #222;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+}
+
+.container {
+  width: 600px;
+  margin-top: 40px;
+  background: white;
+  padding: 25px 40px;
+  border-radius: 15px;
+  box-shadow: 0px 4px 15px rgba(0, 0, 0, 0.1);
+}
+
+h1 {
+  color: #0a58ca;
+  text-align: center;
+  margin-bottom: 30px;
+}
+
+h2 {
+  margin-top: 20px;
+  color: #333;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+input {
+  padding: 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+button {
+  background-color: #0a58ca;
+  color: white;
+  border: none;
+  padding: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.message {
+  margin-top: 15px;
+  padding: 10px;
+  background-color: #e7f3ff;
+  border: 1px solid #b6e0ff;
+  color: #004085;
+  border-radius: 6px;
+}
+</style>
+
+
+
+
+MAIN:
+
+
+#include "crow_all.h"
+#include "sqlite3.h"
+#include <iostream>
+#include <sstream>
+#include <string>
+
+int main() {
+    crow::SimpleApp app;
+    sqlite3 *db;
+
+    // ✅ Open SQLite database
+    if (sqlite3_open("flights.db", &db)) {
+        std::cerr << "Error opening database: " << sqlite3_errmsg(db) << std::endl;
+        return 1;
+    }
+
+    // ✅ Root route
+    CROW_ROUTE(app, "/")([]() {
+        crow::response res("Flight Booking API is running!");
+        res.add_header("Access-Control-Allow-Origin", "*");
+        return res;
+    });
+
+    // ✅ Handle preflight (CORS) requests
+    CROW_ROUTE(app, "/<string>").methods("OPTIONS"_method)
+    ([](const crow::request&, std::string) {
+        crow::response res;
+        res.add_header("Access-Control-Allow-Origin", "*");
+        res.add_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        res.add_header("Access-Control-Allow-Headers", "Content-Type");
+        res.code = 204; // No Content
+        return res;
+    });
+
+    // ✅ GET all flights
+    CROW_ROUTE(app, "/flights").methods("GET"_method)
+    ([db]() {
+        crow::json::wvalue flights_json;
+        sqlite3_stmt *stmt;
+
+        std::string sql = "SELECT id, airline, source, destination, departure, arrival, seats, price FROM flights;";
+        if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, 0) != SQLITE_OK) {
+            crow::response res(500, "Database query failed");
+            res.add_header("Access-Control-Allow-Origin", "*");
+            return res;
+        }
+
+        int i = 0;
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            flights_json[i]["id"] = sqlite3_column_int(stmt, 0);
+            flights_json[i]["airline"] = (const char *)sqlite3_column_text(stmt, 1);
+            flights_json[i]["source"] = (const char *)sqlite3_column_text(stmt, 2);
+            flights_json[i]["destination"] = (const char *)sqlite3_column_text(stmt, 3);
+            flights_json[i]["departure"] = (const char *)sqlite3_column_text(stmt, 4);
+            flights_json[i]["arrival"] = (const char *)sqlite3_column_text(stmt, 5);
+            flights_json[i]["seats"] = sqlite3_column_int(stmt, 6);
+            flights_json[i]["price"] = sqlite3_column_int(stmt, 7);
+            i++;
+        }
+
+        sqlite3_finalize(stmt);
+
+        crow::response res(flights_json);
+        res.add_header("Access-Control-Allow-Origin", "*");
+        return res;
+    });
+
+    // ✅ POST booking route (fixed JSON parsing)
+    CROW_ROUTE(app, "/book").methods("POST"_method)
+    ([db](const crow::request& req) {
+        auto data = crow::json::load(req.body);  // ✅ FIXED JSON loading
+        if (!data) {
+            crow::response res(400, "Invalid JSON");
+            res.add_header("Access-Control-Allow-Origin", "*");
+            return res;
+        }
+
+        int flight_id = data["flight_id"].i();
+        int seats_booked = data["seats"].i();
+        std::string name = data["name"].s();
+        std::string email = data["email"].s();
+
+        std::ostringstream update_sql;
+        update_sql << "UPDATE flights SET seats = seats - " << seats_booked
+                   << " WHERE id = " << flight_id
+                   << " AND seats >= " << seats_booked << ";";
+
+        char *errMsg = nullptr;
+        if (sqlite3_exec(db, update_sql.str().c_str(), 0, 0, &errMsg) != SQLITE_OK) {
+            std::string error = errMsg;
+            sqlite3_free(errMsg);
+            crow::response res(500, "Database update failed: " + error);
+            res.add_header("Access-Control-Allow-Origin", "*");
+            return res;
+        }
+
+        crow::response res(200, "Booking confirmed successfully!");
+        res.add_header("Access-Control-Allow-Origin", "*");
+        return res;
+    });
+
+    // ✅ Start server
+    std::cout << "[SERVER] Running on http://localhost:8080" << std::endl;
+    app.port(8080).multithreaded().run();
+
+    sqlite3_close(db);
+    return 0;
+}
